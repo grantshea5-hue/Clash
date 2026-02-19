@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Mini Clash – TH1 to TH5 (Real Look & Feel)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body {
+    margin:0; background:linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+    color:#e0f2fe; font-family:'Segoe UI',sans-serif; overflow:hidden;
+  }
+  #ui {
+    position:absolute; top:14px; left:14px; width:480px; max-height:94vh;
+    background:rgba(15,23,42,0.96); border:4px solid #60a5fa; border-radius:20px;
+    padding:20px; box-shadow:0 25px 70px rgba(0,0,0,0.75); overflow-y:auto; z-index:100;
+  }
+  .resources {
+    font-size:22px; font-weight:700; text-align:center; margin-bottom:16px; padding:12px;
+    background:linear-gradient(90deg,#fbbf24,#f59e0b); -webkit-background-clip:text;
+    -webkit-text-fill-color:transparent; border-radius:14px;
+  }
+  button {
+    width:100%; margin:6px 0; padding:13px; background:linear-gradient(145deg,#1e2937,#334155);
+    color:#e0f2fe; border:none; border-radius:12px; font-size:15px; font-weight:600;
+    cursor:pointer; transition:all .22s; box-shadow:0 4px 12px rgba(0,0,0,0.4);
+  }
+  button:hover:not(:disabled) { background:linear-gradient(145deg,#334155,#475569); transform:translateY(-2px); }
+  button:disabled { opacity:0.45; cursor:not-allowed; }
+  .tab-buttons { display:flex; gap:6px; margin:16px 0 12px; flex-wrap:wrap; }
+  .tab-btn {
+    flex:1; min-width:100px; padding:10px; font-size:13.5px; background:#334155;
+    border:none; border-radius:10px; color:white; cursor:pointer;
+  }
+  .tab-btn.active { background:#22c55e; }
+  .tab-content { display:none; background:rgba(30,41,55,0.6); padding:12px; border-radius:12px; }
+  .tab-content.active { display:block; }
+  .lab-item {
+    background:rgba(30,41,55,0.7); padding:12px; margin:8px 0; border-radius:12px;
+    border-left:4px solid #22c55e;
+  }
+  .progress { height:7px; background:#334155; border-radius:4px; overflow:hidden; margin-top:6px; }
+  .progress-fill { height:100%; background:linear-gradient(90deg,#22c55e,#86efac); width:0%; transition:width 0.5s; }
+  #minimap {
+    position:absolute; bottom:18px; right:18px; width:170px; height:140px;
+    background:rgba(15,23,42,0.95); border:4px solid #60a5fa; border-radius:16px;
+    image-rendering:pixelated; box-shadow:0 15px 40px rgba(0,0,0,0.6);
+  }
+  canvas { display:block; cursor:grab; }
+  #gameOver {
+    position:absolute; inset:0; background:rgba(0,0,0,0.92); display:none;
+    flex-direction:column; justify-content:center; align-items:center;
+    color:#fff; font-size:54px; z-index:300; text-align:center;
+  }
+</style>
+</head>
+<body>
+
+<div id="ui">
+  <div class="resources">
+    🪙 <span id="gold">9500</span>  💧 <span id="elixir">7200</span>  🌑 <span id="dark">300</span><br>
+    🏠 <span id="housing">0</span>/<span id="maxHousing">150</span>  ⭐ <span id="trophies">0</span>
+  </div>
+
+  <div class="tab-buttons">
+    <button class="tab-btn active" onclick="switchTH(1)">TH 1–3</button>
+    <button class="tab-btn" onclick="switchTH(4)">TH 4</button>
+    <button class="tab-btn" onclick="switchTH(5)">TH 5</button>
+  </div>
+
+  <div id="buildTab" class="tab-content active"></div>
+  <div id="armyTab" class="tab-content"></div>
+  <div id="labTab" class="tab-content"><div id="labPanel"></div></div>
+
+  <button onclick="startRaid()" style="margin-top:16px;background:#ef4444;width:100%;font-size:17px;padding:16px">⚔️ ATTACK ENEMY BASE</button>
+  <button onclick="saveGame()" style="margin-top:12px;background:#22c55e">💾 Save Village</button>
+  <button onclick="loadGame()">📂 Load Village</button>
+</div>
+
+<canvas id="canvas" width="1420" height="920"></canvas>
+<canvas id="minimap" width="170" height="140"></canvas>
+
+<div id="gameOver">
+  <div id="goText">RAID COMPLETE!</div>
+  <div id="stars" style="font-size:90px; margin:20px 0;"></div>
+  <button onclick="location.reload()" style="padding:20px 70px;font-size:28px;border-radius:16px;background:#22c55e">Play Again</button>
+</div>
+
+<script>
+// ================================================
+// SINGLE-FILE CLASH OF CLANS TH1–TH5 TRIBUTE
+// ================================================
+
+const TILE = 52;
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const minimap = document.getElementById('minimap');
+const mctx = minimap.getContext('2d');
+
+let currentTH = 1;
+let gold = 9500, elixir = 7200, dark = 300;
+let trophies = 0;
+let gameTime = 0;
+let mode = 'select';
+let camera = {x:-280, y:-140, z:0.95};
+let dragging = false, lx, ly;
+
+let playerBuildings = [];
+let enemyBuildings = [];
+let troops = [];
+let particles = [];
+
+let research = {
+  barb:   {lv:1, max:5, prog:0, finish:0, costE:60000},
+  archer: {lv:1, max:5, prog:0, finish:0, costE:80000},
+  giant:  {lv:1, max:4, prog:0, finish:0, costE:180000},
+  balloon:{lv:1, max:4, prog:0, finish:0, costE:0, costDE:15000},
+  minion: {lv:1, max:4, prog:0, finish:0, costE:0, costDE:18000}
+};
+
+let maxHousing = 150;
+let curHousing = 0;
+
+// ================================================
+// INIT & TH SWITCH
+// ================================================
+
+function switchTH(th) {
+  currentTH = th;
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelector(`.tab-btn:nth-child(${th})`).classList.add('active');
+  rebuildUI();
+  resetPlayerBase();
+}
+
+function resetPlayerBase() {
+  playerBuildings = [];
+  const baseX = 14, baseY = 13;
+  playerBuildings.push({t:'townhall', x:baseX, y:baseY, lv:currentTH, hp:3000 + currentTH*1200});
+
+  playerBuildings.push({t:'mine', x:baseX-4, y:baseY+3, lv:Math.min(currentTH,4), hp:900, stored:1200});
+  playerBuildings.push({t:'collector', x:baseX+5, y:baseY+3, lv:Math.min(currentTH,4), hp:900, stored:1500});
+  playerBuildings.push({t:'armycamp', x:baseX+1, y:baseY+6, lv:Math.min(currentTH,5), hp:1400});
+
+  if (currentTH >= 2) playerBuildings.push({t:'cannon', x:baseX-6, y:baseY-3, lv:1, hp:1100});
+  if (currentTH >= 3) playerBuildings.push({t:'archertower', x:baseX+7, y:baseY-3, lv:1, hp:950});
+  if (currentTH >= 4) playerBuildings.push({t:'mortar', x:baseX, y:baseY-7, lv:1, hp:1300});
+  if (currentTH >= 5) {
+    playerBuildings.push({t:'wizardtower', x:baseX-7, y:baseY+7, lv:1, hp:1400});
+    playerBuildings.push({t:'airsweeper', x:baseX+7, y:baseY+7, lv:1, hp:1100});
+  }
+
+  curHousing = 0;
+  updateUI();
+  rebuildUI();
+}
+
+function rebuildUI() {
+  const build = document.getElementById('buildTab');
+  build.innerHTML = '<button onclick="mode=\'collect\'">Collect Resources</button>';
+
+  const unlocks = {
+    1: ['mine','collector','storage','cannon','wall','armycamp','barracks'],
+    2: ['archertower'],
+    3: ['mortar'],
+    4: [],
+    5: ['wizardtower','airsweeper']
+  };
+
+  const all = ['mine','collector','storage','cannon','archertower','mortar','wall','armycamp','barracks','laboratory'];
+  if (currentTH >= 5) all.push('wizardtower','airsweeper');
+
+  all.forEach(t => {
+    if (currentTH >= 1 || unlocks[currentTH]?.includes(t)) {
+      build.innerHTML += `<button onclick="mode='place:${t}'">${t.replace(/([A-Z])/g,' $1').trim()} (${Math.floor(300 + currentTH*100)}g)</button>`;
+    }
+  });
+
+  const army = document.getElementById('armyTab');
+  army.innerHTML = '';
+  if (currentTH >= 1) {
+    army.innerHTML += '<button onclick="train(\'barb\')">Barbarian (110e)</button>';
+    army.innerHTML += '<button onclick="train(\'archer\')">Archer (160e)</button>';
+  }
+  if (currentTH >= 3) army.innerHTML += '<button onclick="train(\'giant\')">Giant (520e)</button>';
+  if (currentTH >= 5) army.innerHTML += '<button onclick="train(\'minion\')">Minion (180de)</button>';
+}
+
+resetPlayerBase();
+
+// ================================================
+// INPUT & CAMERA
+// ================================================
+
+canvas.addEventListener('mousedown', e=>{ dragging=true; lx=e.clientX; ly=e.clientY; });
+canvas.addEventListener('mousemove', e=>{
+  if(dragging){
+    camera.x += (e.clientX-lx)/camera.z*0.9;
+    camera.y += (e.clientY-ly)/camera.z*0.9;
+    lx=e.clientX; ly=e.clientY;
+  }
+});
+canvas.addEventListener('mouseup mouseleave',()=>dragging=false);
+
+canvas.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const f = e.deltaY>0?0.88:1.14;
+  camera.z = Math.max(0.45,Math.min(2.8,camera.z*f));
+});
+
+canvas.addEventListener('click',e=>{
+  const r = canvas.getBoundingClientRect();
+  const wx = (e.clientX-r.left)/camera.z - camera.x;
+  const wy = (e.clientY-r.top)/camera.z - camera.y;
+  const gx = Math.floor(wx/TILE);
+  const gy = Math.floor(wy/TILE);
+
+  if(mode.startsWith('place:')){
+    const t = mode.split(':')[1];
+    if(playerBuildings.some(b=>b.x===gx&&b.y===gy)) return;
+    if(gold<350) return;
+    gold-=350;
+    playerBuildings.push({t,x:gx,y:gy,lv:1,hp:1100,stored:0});
+    if(t==='armycamp') maxHousing+=45;
+    mode='select';
+  }
+  else if(mode==='collect'){
+    const b = playerBuildings.find(bb=>bb.x===gx&&bb.y===gy&&(bb.t==='mine'||bb.t==='collector'));
+    if(b&&b.stored>0){
+      if(b.t==='mine') gold+=b.stored;
+      else elixir+=b.stored;
+      b.stored=0;
+    }
+  }
+  updateUI();
+});
+
+// ================================================
+// BATTLE (simple troop vs building)
+// ================================================
+
+function startRaid() {
+  enemyBuildings = [];
+  const ex = 35, ey = 35;
+  enemyBuildings.push({t:'townhall', x:ex, y:ey, lv:currentTH, hp:3000 + currentTH*1200});
+  enemyBuildings.push({t:'mine', x:ex-5, y:ey+4, lv:Math.min(currentTH,4), hp:900});
+  enemyBuildings.push({t:'collector', x:ex+6, y:ey+4, lv:Math.min(currentTH,4), hp:900});
+
+  if (currentTH >= 2) enemyBuildings.push({t:'cannon', x:ex-8, y:ey-3, lv:1, hp:1100});
+  if (currentTH >= 3) enemyBuildings.push({t:'archertower', x:ex+9, y:ey-3, lv:1, hp:950});
+  if (currentTH >= 4) enemyBuildings.push({t:'mortar', x:ex, y:ey-9, lv:1, hp:1300});
+  if (currentTH >= 5) enemyBuildings.push({t:'wizardtower', x:ex-9, y:ey+8, lv:1, hp:1400});
+
+  // Send troops
+  playerBuildings.forEach(b => {
+    if (b.t === 'armycamp') {
+      for (let i = 0; i < 8; i++) {
+        troops.push({
+          t: 'barb',
+          x: b.x*TILE + TILE/2 + (Math.random()-0.5)*30,
+          y: b.y*TILE + TILE/2 + (Math.random()-0.5)*30,
+          hp: 350 + research.barb.lv*40,
+          color: '#16a34a',
+          target: enemyBuildings[Math.floor(Math.random()*enemyBuildings.length)]
+        });
+      }
+    }
+  });
+
+  alert("Raid started! Watch your troops attack the enemy base.");
+}
+
+// ================================================
+// GAME LOOP
+// ================================================
+
+function gameLoop() {
+  gameTime += 1/60;
+
+  // Auto production
+  playerBuildings.forEach(b => {
+    if (b.stored !== undefined) {
+      const rate = b.t === 'mine' ? 2.2 : b.t === 'collector' ? 2.8 : 0;
+      if (rate) b.stored = Math.min(b.stored + rate * (b.lv || 1) / 60, 4000);
+    }
+  });
+
+  // Research
+  Object.values(research).forEach(r => {
+    if (r.prog > 0 && r.prog < 100) {
+      r.prog += 100 / ((r.finish - gameTime) * 60) * 0.45;
+      if (r.prog >= 100) {
+        r.lv++;
+        r.prog = 0;
+        renderLab();
+      }
+    }
+  });
+
+  // Simple combat (troops attack enemy buildings)
+  troops.forEach(t => {
+    if (t.target && t.target.hp > 0) {
+      const dx = t.target.x*TILE + TILE/2 - t.x;
+      const dy = t.target.y*TILE + TILE/2 - t.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 50) {
+        t.target.hp -= 1; // simple damage
+        if (t.target.hp <= 0) {
+          // enemy building destroyed
+        }
+      } else {
+        t.x += dx / dist * 1.2;
+        t.y += dy / dist * 1.2;
+      }
+    }
+  });
+
+  // Render
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  ctx.save();
+  ctx.translate(camera.x * camera.z, camera.y * camera.z);
+  ctx.scale(camera.z, camera.z);
+
+  ctx.strokeStyle = '#1e293b';
+  for (let i = -40; i < 100; i++) {
+    ctx.beginPath(); ctx.moveTo(i*TILE, -3000); ctx.lineTo(i*TILE, 5000); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-3000, i*TILE); ctx.lineTo(5000, i*TILE); ctx.stroke();
+  }
+
+  playerBuildings.forEach(b => drawBuilding(b));
+  troops.forEach(t => drawTroop(t));
+
+  ctx.restore();
+
+  // Minimap
+  mctx.fillStyle = '#0f172a';
+  mctx.fillRect(0,0,170,140);
+  playerBuildings.forEach(b => {
+    mctx.fillStyle = b.t === 'townhall' ? '#ef4444' : '#60a5fa';
+    mctx.fillRect(b.x * 1.4, b.y * 1.4, 2.8, 2.8);
+  });
+
+  updateUI();
+  requestAnimationFrame(gameLoop);
+}
+
+// ================================================
+// DRAWING FUNCTIONS
+// ================================================
+
+function drawBuilding(b) {
+  const x = b.x * TILE, y = b.y * TILE;
+  ctx.shadowColor = '#00000088'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
+
+  let color = '#64748b';
+  if (b.t === 'townhall') color = '#ef4444';
+  if (b.t === 'mine') color = '#d97706';
+  if (b.t === 'collector') color = '#6d28d9';
+  if (b.t === 'laboratory') color = '#8b5cf6';
+  if (b.t === 'cannon') color = '#334155';
+  if (b.t === 'archertower') color = '#059669';
+  if (b.t === 'mortar') color = '#334155';
+  if (b.t === 'wizardtower') color = '#312e81';
+
+  ctx.fillStyle = color;
+  ctx.fillRect(x + 6, y + 10, TILE - 12, TILE - 16);
+
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 15px Arial'; ctx.textAlign = 'center';
+  ctx.fillText(b.lv || 1, x + TILE / 2, y + TILE - 9);
+}
+
+function drawTroop(t) {
+  const bob = Math.sin(gameTime * 14 + t.x) * 2.5;
+  ctx.shadowBlur = 10; ctx.shadowColor = '#000a';
+
+  let color = '#16a34a';
+  if (t.t === 'archer') color = '#7c3aed';
+  if (t.t === 'giant') color = '#b45309';
+  if (t.t === 'minion') color = '#a78bfa';
+
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.arc(t.x, t.y + bob, 15, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#f1f5f9'; ctx.beginPath(); ctx.arc(t.x, t.y - 8 + bob, 8, 0, Math.PI*2); ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+// ================================================
+// SAVE / LOAD
+// ================================================
+
+function saveGame() {
+  const save = {gold, elixir, dark, trophies, maxHousing, playerBuildings, research, currentTH};
+  localStorage.setItem('miniClashAllTH', JSON.stringify(save));
+  alert("Village saved!");
+}
+
+function loadGame() {
+  const data = localStorage.getItem('miniClashAllTH');
+  if (!data) return alert("No save found");
+  const s = JSON.parse(data);
+  gold = s.gold || 8500;
+  elixir = s.elixir || 6200;
+  dark = s.dark || 0;
+  trophies = s.trophies || 0;
+  maxHousing = s.maxHousing || 120;
+  playerBuildings = s.playerBuildings || [];
+  research = s.research || research;
+  currentTH = s.currentTH || 1;
+  updateUI();
+  renderLab();
+  switchTH(currentTH);
+  alert("Village loaded!");
+}
+
+// Start
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
